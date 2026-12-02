@@ -431,6 +431,8 @@ input.field{font-size:16px;padding:12px 14px}
 #feedWrap[hidden]{display:none}
 #feedWrap .post:not(.dark){background:var(--bg)}
 @media (max-width:560px){.feedbox{border-radius:24px;padding:6px}.feedbar{padding:12px}.feedbar h2{font-size:19px}.feedpill{padding:8px 12px}#feedWrap{padding:4px 4px 8px}}
+/* birden çok satır seçimi */
+.paper.msel .b{cursor:text}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 
@@ -1229,7 +1231,7 @@ document.addEventListener('keydown',e=>{
   if(k==='p'){e.preventDefault();if(UI.view==='treat'){const b=document.querySelector('[data-act=tPdf]');if(b&&!b.disabled)makeTreatPdf(b);return;}if(UI.view!=='script'){UI.view='script';render();}openPdf();return;}
   if(k==='/'){e.preventDefault();keysModal();return;}
   if(UI.view!=='script'||!canWrite())return;
-  if(k==='z'&&inPaper){e.preventDefault();undoRedo(e.shiftKey);return;}
+  if(k==='z'&&(inPaper||MS.on)){e.preventDefault();msOff();undoRedo(e.shiftKey);return;}
   const LT={y:'scene',u:'char','ı':'dialog',i:'dialog'},LC={KeyY:'scene',KeyU:'char',KeyI:'dialog'};
   const lt=!e.shiftKey&&(LT[k]||(/^[a-z]$/.test(k)?null:LC[e.code]));
   if(lt&&inPaper){e.preventDefault();const i=bIndex(UI.cur);const el=document.querySelector('#paper .b[data-id="'+UI.cur+'"]');if(i>=0&&el&&P.blocks[i].t!==lt){pushUndo();setType(i,lt,el);}return;}
@@ -2208,6 +2210,71 @@ app.addEventListener('click',async e=>{
   else if(act==='fb')doFb(id);
   else if(act==='weekDone'){const w=P.weekly[id]||(P.weekly[id]={text:'',done:false});w.done=!w.done;touch();renderView();}
 });
+/* ---------- birden çok satırı seçme ----------
+   Her satır ayrı bir düzenleme alanı olduğu için tarayıcı seçimi tek satıra hapsediyor.
+   Sürükleme satır dışına çıkınca (ya da Shift+↑/↓ satır sınırına gelince) satırlar geçici olarak
+   düzenlenemez yapılır; seçim serbestçe birden çok satıra yayılır. Kopyalama, yorum, silme ve
+   üzerine yazma bu seçimle çalışır. Tıklayınca ya da başka bir tuşa basınca normale döner. */
+const MS={on:false,down:null};
+function msOn(){if(MS.on)return;MS.on=true;const s=getSelection();const keep=s.rangeCount?[s.anchorNode,s.anchorOffset,s.focusNode,s.focusOffset]:null;
+  document.querySelectorAll('#paper .b').forEach(el=>el.setAttribute('contenteditable','false'));const p=document.getElementById('paper');if(p)p.classList.add('msel');
+  if(keep){try{s.setBaseAndExtent(keep[0],keep[1],keep[2],keep[3]);}catch(e){}}}
+function msOff(){if(!MS.on)return;MS.on=false;document.querySelectorAll('#paper .b').forEach(el=>setEditable(el));const p=document.getElementById('paper');if(p)p.classList.remove('msel');}
+function caretAt(x,y){
+  if(document.caretPositionFromPoint){const p=document.caretPositionFromPoint(x,y);return p&&p.offsetNode?[p.offsetNode,p.offset]:null;}
+  if(document.caretRangeFromPoint){const r=document.caretRangeFromPoint(x,y);return r?[r.startContainer,r.startOffset]:null;}return null;}
+function msCaret(toFocus){const s=getSelection();if(!s.rangeCount){msOff();return;}const n=toFocus?s.focusNode:s.anchorNode,o=toFocus?s.focusOffset:s.anchorOffset;
+  const e0=n&&(n.nodeType===1?n:n.parentElement);const el=e0&&e0.closest?e0.closest('#paper .b'):null;msOff();if(el){setCaret(el,offIn(el,n,o));UI.cur=el.dataset.id;}}
+function msDelete(ins){
+  if(!canWrite()){return;}
+  const sr=selRange();if(!sr){msCaret(true);return;}
+  const i=bIndex(sr.b),j=bIndex(sr.e);if(i<0||j<0)return;
+  for(let k=i;k<=j;k++){const el=bElById(P.blocks[k].id);if(el&&el.classList.contains('locked')){toast(t('lock_taken',{n:el.dataset.who||''}));return;}}
+  pushUndo();lastTypeId=null;
+  const A=P.blocks[i],Z=P.blocks[j],add=ins||'';A.x=A.x.slice(0,sr.s)+add+Z.x.slice(sr.f);
+  P.blocks.splice(i+1,j-i).forEach(b=>{const el=bElById(b.id);if(el)el.remove();});
+  msOff();const el=bElById(A.id);if(el){el.textContent=A.x;setCaret(el,sr.s+add.length);}UI.cur=A.id;markType(A.t);if(CLOUD)claimBlock(A.id);afterEdit(true);cmtRepaint();
+}
+app.addEventListener('pointerdown',e=>{
+  if(MS.on&&!(e.target.closest&&e.target.closest('[data-act=cmtAdd],.cmark')))msOff();
+  if(e.button!==0||e.pointerType!=='mouse'||e.shiftKey){MS.down=null;return;}
+  const el=e.target.closest&&e.target.closest('#paper .b');MS.down=el?{el,a:caretAt(e.clientX,e.clientY)}:null;});
+document.addEventListener('pointermove',e=>{
+  const d=MS.down;if(!d||!(e.buttons&1)||!d.a)return;
+  if(!MS.on){const r=d.el.getBoundingClientRect();if(e.clientY>=r.top-1&&e.clientY<=r.bottom+1)return;msOn();}
+  const f=caretAt(e.clientX,e.clientY),paper=document.getElementById('paper');if(!f||!paper||!paper.contains(f[0]))return;
+  try{getSelection().setBaseAndExtent(d.a[0],d.a[1],f[0],f[1]);}catch(_){}});
+document.addEventListener('pointerup',()=>{MS.down=null;});
+document.addEventListener('keydown',e=>{
+  if(document.getElementById('modal')||e.isComposing)return;
+  const arrowV=e.key==='ArrowDown'||e.key==='ArrowUp',arrowH=e.key==='ArrowLeft'||e.key==='ArrowRight';
+  if(!MS.on){
+    if(!(e.shiftKey&&arrowV&&!e.altKey&&!e.ctrlKey&&!e.metaKey))return;
+    const a=document.activeElement;if(!a||!a.closest||!a.closest('#paper .b'))return;
+    const s=getSelection();if(!s.rangeCount)return;const fn=s.focusNode,fo=s.focusOffset,an=s.anchorNode,ao=s.anchorOffset,down=e.key==='ArrowDown';
+    const sib=down?a.nextElementSibling:a.previousElementSibling;if(!sib)return;
+    setTimeout(()=>{const s2=getSelection();if(MS.on||!s2.rangeCount||s2.focusNode!==fn||s2.focusOffset!==fo)return;
+      msOn();try{s2.setBaseAndExtent(an,ao,fn,fo);s2.modify('extend',down?'forward':'backward','line');}catch(_){}},0);
+    return;}
+  if(['Shift','Control','Meta','Alt','CapsLock'].includes(e.key))return;
+  {const m0=e.ctrlKey||e.metaKey,k0=e.key.toLowerCase();if(m0&&!e.altKey&&['z','s','p','/','c'].includes(k0)){if(k0!=='c'&&k0!=='z')msOff();return;}}
+  e.stopImmediatePropagation();
+  if(e.shiftKey&&(arrowV||arrowH)&&!e.altKey&&!e.ctrlKey&&!e.metaKey){e.preventDefault();try{getSelection().modify('extend',(e.key==='ArrowDown'||e.key==='ArrowRight')?'forward':'backward',arrowV?'line':'character');}catch(_){}return;}
+  const mod=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
+  if(mod&&k==='x'){e.preventDefault();try{document.execCommand('copy');}catch(_){}msDelete();return;}
+  if(mod&&e.altKey&&(e.code==='KeyM'||k==='m')){e.preventDefault();openCmt();return;}
+  if(e.key==='Escape'||arrowV||arrowH){e.preventDefault();msCaret(e.key==='ArrowDown'||e.key==='ArrowRight');return;}
+  if(e.key==='Backspace'||e.key==='Delete'){e.preventDefault();msDelete();return;}
+  if(e.key==='Enter'){e.preventDefault();msDelete();return;}
+  if(!mod&&!e.altKey&&e.key.length===1){e.preventDefault();msDelete(e.key);return;}
+  msCaret(true);
+},true);
+document.addEventListener('copy',e=>{if(!MS.on)return;const sr=selRange();if(!sr)return;
+  const i=bIndex(sr.b),j=bIndex(sr.e);const parts=[];for(let k=i;k<=j;k++){const x=P.blocks[k].x;parts.push(k===i&&k===j?x.slice(sr.s,sr.f):k===i?x.slice(sr.s):k===j?x.slice(0,sr.f):x);}
+  try{e.clipboardData.setData('text/plain',parts.join('\n'));e.preventDefault();}catch(_){}});
+document.addEventListener('paste',e=>{if(!MS.on||!canWrite())return;const tx0=(e.clipboardData||window.clipboardData).getData('text/plain');if(tx0==null)return;e.preventDefault();e.stopImmediatePropagation();
+  const one=tx0.replace(/\r/g,'').split('\n').map(x=>x.trim()).filter(Boolean).join(' ');msDelete(one);},true);
+
 /* ---------- daktilo modu: yazılan satır ekranın ortasında ---------- */
 function twOn(){return !PERS||PERS.tw!==false;}
 let twRaf=0;
